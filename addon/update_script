@@ -1,0 +1,49 @@
+#!/bin/sh
+# Installation bzw. Aktualisierung der CCU Nuki Bridge
+cd "$(dirname "$0")" || exit 1
+
+if ! mount | grep -q " /usr/local "; then
+  mount /usr/local 2>/dev/null
+fi
+
+ADDON_DIR=/usr/local/addons/nukibridge
+WWW_DIR=/usr/local/etc/config/addons/www/nukibridge
+
+case "$(uname -m)" in
+  aarch64|arm64) ARCH=arm64 ;;
+  arm*) ARCH=arm ;;
+  x86_64|amd64) ARCH=amd64 ;;
+  *) echo "Nicht unterstuetzte Architektur: $(uname -m)"; exit 1 ;;
+esac
+[ -f "addon/bin/nukibridge-$ARCH" ] || { echo "Kein Programm fuer $ARCH enthalten"; exit 1; }
+
+[ -x /usr/local/etc/config/rc.d/nukibridge ] && /usr/local/etc/config/rc.d/nukibridge stop
+
+mkdir -p "$ADDON_DIR" "$WWW_DIR" /usr/local/etc/config/rc.d
+rm -rf "$WWW_DIR/assets"
+cp -af addon/www/. "$WWW_DIR/"
+cp -af "addon/bin/nukibridge-$ARCH" "$ADDON_DIR/nukibridge.new" && mv -f "$ADDON_DIR/nukibridge.new" "$ADDON_DIR/nukibridge"
+cp -af addon/VERSION "$ADDON_DIR/VERSION"
+cp -af addon/firewall.tcl "$ADDON_DIR/firewall.tcl"
+cp -af addon/rc.d/nukibridge /usr/local/etc/config/rc.d/nukibridge
+chmod 755 "$ADDON_DIR/nukibridge" "$ADDON_DIR/firewall.tcl" /usr/local/etc/config/rc.d/nukibridge "$WWW_DIR/api.cgi"
+chmod -R a+rX "$WWW_DIR"
+
+# Schnittstelle fuer die Logikschicht eintragen (wird nach dem Neustart der Zentrale aktiv)
+IFLIST=/usr/local/etc/config/InterfacesList.xml
+if [ -f "$IFLIST" ] && ! grep -q "<name>Nuki</name>" "$IFLIST"; then
+  sed -i 's#</interfaces>#\t<ipc><name>Nuki</name><url>xmlrpc://127.0.0.1:2062</url><info>Nuki</info></ipc>\n</interfaces>#' "$IFLIST"
+fi
+
+# Dienst starten
+/usr/local/etc/config/rc.d/nukibridge start
+
+sync
+
+# Die Logikschicht laedt neue Schnittstellen nur beim Start. Solange sie sich noch nie bei der
+# Bridge angemeldet hat, einen Neustart anfordern (OpenCCU startet bei Rueckgabewert 10 neu,
+# die CCU3 startet nach jeder Installation ohnehin neu).
+if grep -q '"clients"' "$ADDON_DIR/config.json" 2>/dev/null; then
+  exit 0
+fi
+exit 10
